@@ -3,20 +3,31 @@ import { C } from '../constants/tokens';
 import type { QmaticConfig } from './types';
 import type { DefaultService } from '../constants/businessTypes';
 import { Btn } from './Btn';
+import { queueAddTicket } from '../lib/queue';
 
 interface DynamicKioskProps {
   config: QmaticConfig;
+  /** App top nav is hidden (customer mode) — use full viewport, not 100vh−56px. */
+  standAloneChrome?: boolean;
 }
 
-export function DynamicKiosk({ config }: DynamicKioskProps) {
+export function DynamicKiosk({ config, standAloneChrome = false }: DynamicKioskProps) {
   const { businessType: bt, bizName, tagline, services } = config;
   const [step, setStep] = useState(0);
   const [sel, setSel] = useState<DefaultService | null>(null);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [ticket, setTicket] = useState<string | null>(null);
+  const [qpos, setQpos] = useState<number | null>(null);
   const [cd, setCd] = useState(8);
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
+  const [loading, setLoading] = useState(false);
+  const [toast, setToast] = useState<{ msg: string; type: 'success' | 'warn' | 'error' | 'info' } | null>(null);
+
+  function showToast(msg: string, type: 'success' | 'warn' | 'error' | 'info' = 'success') {
+    setToast({ msg, type });
+    setTimeout(() => setToast(null), 3000);
+  }
 
   useEffect(() => {
     if (step === 2) {
@@ -51,7 +62,7 @@ export function DynamicKiosk({ config }: DynamicKioskProps) {
       }
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
-    return () => window.removeEventListener('keydown', onKeyDown, { capture: true } as any);
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
   }, [isFullscreen]);
 
   function reset() {
@@ -60,70 +71,84 @@ export function DynamicKiosk({ config }: DynamicKioskProps) {
     setName('');
     setPhone('');
     setTicket(null);
+    setQpos(null);
     setCd(8);
+    setLoading(false);
   }
 
-  async function toggleFullscreen() {
+  async function submit() {
+    if (!config.companyId) {
+      showToast('Queue not configured for this business.', 'error');
+      return;
+    }
+    if (!sel) return;
+    if (!name.trim()) return;
+
     try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await document.documentElement.requestFullscreen();
-      }
-    } catch {
-      // Ignore (e.g. blocked by browser policy).
+      setLoading(true);
+      const res = await queueAddTicket({
+        companyId: config.companyId,
+        serviceId: sel.id,
+        serviceName: sel.name,
+        ticketPrefix: sel.prefix,
+        customerName: name.trim(),
+        customerPhone: phone.trim() || null,
+      });
+      setTicket(res.ticket_code);
+      setQpos(res.queue_position);
+      setStep(2);
+    } catch (e) {
+      const msg = (e as { message?: string })?.message ?? 'Failed to add ticket';
+      showToast(msg, 'error');
+    } finally {
+      setLoading(false);
     }
   }
 
-  function submit() {
-    setTicket(`${sel!.prefix}${String(Math.floor(Math.random() * 900) + 100)}`);
-    setStep(2);
-  }
-  const qpos = Math.floor(Math.random() * 5) + 2;
-
   return (
-    <div style={{ minHeight: isFullscreen ? '100vh' : 'calc(100vh - 56px)', background: C.g50, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, fontFamily: "'DM Sans',sans-serif" }}>
+    <div
+      style={{
+        minHeight: isFullscreen || standAloneChrome ? '100vh' : 'calc(100vh - 56px)',
+        background: C.g50,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 24,
+        fontFamily: "'DM Sans',sans-serif",
+        position: 'relative',
+      }}
+    >
       <div style={{ width: '100%', maxWidth: 660, background: C.white, borderRadius: 20, boxShadow: '0 4px 40px rgba(0,0,0,0.09)', overflow: 'hidden' }}>
-        <div style={{ background: `linear-gradient(135deg,${bt.color}dd,${bt.color})`, padding: '26px 34px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
-            <div style={{ background: 'rgba(255,255,255,0.15)', borderRadius: 12, width: 50, height: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24 }}>{bt.icon}</div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ color: C.white, fontSize: 21, fontWeight: 700, letterSpacing: '-0.02em' }}>Welcome to {bizName}</div>
-              <div style={{ color: 'rgba(255,255,255,0.72)', fontSize: 13, marginTop: 2 }}>{tagline || "Join the queue — we'll be with you shortly"}</div>
-            </div>
+        {toast && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 80,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 200,
+              background: toast.type === 'error' ? C.red : toast.type === 'warn' ? C.amber : toast.type === 'info' ? C.blue : C.green,
+              color: C.white,
+              padding: '11px 18px',
+              borderRadius: 10,
+              fontSize: 13,
+              fontWeight: 700,
+              boxShadow: '0 4px 20px rgba(0,0,0,0.15)',
+              width: 'min(520px, calc(100% - 30px))',
+              textAlign: 'center',
+            }}
+          >
+            {toast.type === 'error' ? '⚠ ' : toast.type === 'warn' ? '⚠ ' : toast.type === 'info' ? 'ℹ ' : '✓ '}
+            {toast.msg}
           </div>
-          {!isFullscreen && (
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              aria-label="Enter fullscreen"
-              title="Enter fullscreen"
-              style={{
-                flexShrink: 0,
-                height: 36,
-                padding: '0 12px',
-                borderRadius: 10,
-                border: '1px solid rgba(255,255,255,0.28)',
-                background: 'rgba(255,255,255,0.14)',
-                color: C.white,
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-                backdropFilter: 'blur(8px)',
-                WebkitBackdropFilter: 'blur(8px)',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = 'rgba(255,255,255,0.20)';
-                e.currentTarget.style.borderColor = 'rgba(255,255,255,0.40)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = 'rgba(255,255,255,0.14)';
-                e.currentTarget.style.borderColor = 'rgba(255,255,255,0.28)';
-              }}
-            >
-              Fullscreen
-            </button>
-          )}
+        )}
+        <div style={{ background: `linear-gradient(135deg,${bt.color}dd,${bt.color})`, padding: '26px 34px', display: 'flex', alignItems: 'center', gap: 14 }}>
+          <div style={{ background: 'rgba(255,255,255,0.15)', borderRadius: 12, width: 50, height: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24 }}>{bt.icon}</div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ color: C.white, fontSize: 21, fontWeight: 700, letterSpacing: '-0.02em' }}>Welcome to {bizName}</div>
+            <div style={{ color: 'rgba(255,255,255,0.72)', fontSize: 13, marginTop: 2 }}>{tagline || "Join the queue — we'll be with you shortly"}</div>
+          </div>
         </div>
         <div style={{ display: 'flex', padding: '13px 34px', gap: 8, borderBottom: `1px solid ${C.g100}` }}>
           {['Select Service', 'Your Details', 'Confirmation'].map((s, i) => (
@@ -222,20 +247,20 @@ export function DynamicKiosk({ config }: DynamicKioskProps) {
                 <Btn variant="ghost" onClick={() => setStep(0)} sx={{ flex: 1, justifyContent: 'center' }}>← Back</Btn>
                 <button
                   onClick={submit}
-                  disabled={!name.trim()}
+                  disabled={loading || !name.trim() || !config.companyId}
                   style={{
                     flex: 2,
                     padding: 13,
                     borderRadius: 11,
                     border: 'none',
-                    background: name.trim() ? bt.color : C.g200,
-                    color: name.trim() ? C.white : C.g400,
+                    background: loading || !name.trim() || !config.companyId ? C.g200 : bt.color,
+                    color: loading || !name.trim() || !config.companyId ? C.g400 : C.white,
                     fontSize: 14,
                     fontWeight: 700,
-                    cursor: name.trim() ? 'pointer' : 'not-allowed',
+                    cursor: loading || !name.trim() || !config.companyId ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  Get My Ticket →
+                  {loading ? 'Please wait…' : 'Get My Ticket →'}
                 </button>
               </div>
             </div>
@@ -254,8 +279,8 @@ export function DynamicKiosk({ config }: DynamicKioskProps) {
                 <div style={{ display: 'flex', gap: 14, marginTop: 13, paddingTop: 13, borderTop: '1px solid rgba(255,255,255,0.2)' }}>
                   {[
                     ['Service', sel.name],
-                    ['Position', '#' + qpos],
-                    ['Est. Wait', '~' + qpos * 8 + 'm'],
+                    ['Position', '#' + (qpos ?? 0)],
+                    ['Est. Wait', '~' + ((qpos ?? 1) * 8) + 'm'],
                   ].map(([l, v]) => (
                     <div key={l}>
                       <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 9, textTransform: 'uppercase' }}>{l}</div>

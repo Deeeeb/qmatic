@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FONT_STYLE } from '../constants/tokens';
+import { FONT_STYLE, C } from '../constants/tokens';
 import { PLANS, type Plan } from '../constants/plans';
 import { getSession, signOut } from '../lib/auth';
 import { getProfile, getCompany, updateCompany } from '../lib/db';
@@ -11,6 +11,11 @@ import { PricingPage } from './PricingPage';
 import { PaymentPage } from './PaymentPage';
 import { OnboardingWizard } from './OnboardingWizard';
 import { AppNav } from './AppNav';
+import {
+  CustomerNavUnlock,
+  clearCustomerNavUnlockFromStorage,
+  readCustomerNavUnlockedFromStorage,
+} from './CustomerNavUnlock';
 import { DynamicKiosk } from './DynamicKiosk';
 import { DynamicStaff } from './DynamicStaff';
 import { DynamicDisplay } from './DynamicDisplay';
@@ -25,24 +30,26 @@ type AppTab = 'kiosk' | 'staff' | 'display';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('landing');
+  /** False until first getSession + profile/company hydration finishes — avoids flashing landing when already signed in. */
+  const [initialAuthResolved, setInitialAuthResolved] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [billing, setBilling] = useState<'monthly' | 'yearly'>('monthly');
   const [account, setAccount] = useState<AccountForm | null>(null);
   const [config, setConfig] = useState<QmaticConfig | null>(null);
   const [appTab, setAppTab] = useState<AppTab>('kiosk');
-  const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
+  /** Kiosk + waiting-room TV hide the nav until staff enters the account password (per browser tab). */
+  const [customerNavUnlocked, setCustomerNavUnlocked] = useState(readCustomerNavUnlockedFromStorage);
 
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
-
-  useEffect(() => {
-    getSession().then(({ session }) => {
-      const email = session?.user?.email;
-      if (!email) return;
-      getProfile(session.user.id).then(({ data: profile }) => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { session } = await getSession();
+        if (cancelled) return;
+        const email = session?.user?.email;
+        if (!email) return;
+        const { data: profile } = await getProfile(session.user.id);
+        if (cancelled) return;
         const name = profile?.full_name ?? email.split('@')[0] ?? 'User';
         setAccount({
           name,
@@ -52,24 +59,31 @@ export default function App() {
         });
         setPlan((p) => p ?? PLANS[1]);
         if (profile?.company_id) {
-          getCompany(profile.company_id).then(({ data: company }) => {
-            const config = company ? getConfigFromCompany(company) : null;
-            if (config) {
-              setConfig(config);
-              setScreen('app');
-            } else {
-              setScreen((s) => (s === 'landing' ? 'onboarding' : s));
-            }
-          });
+          const { data: company } = await getCompany(profile.company_id);
+          if (cancelled) return;
+          const nextConfig = company ? getConfigFromCompany(company) : null;
+          if (nextConfig) {
+            setConfig(nextConfig);
+            setScreen('app');
+          } else {
+            setScreen('onboarding');
+          }
         } else {
-          setScreen((s) => (s === 'landing' ? 'onboarding' : s));
+          setScreen('onboarding');
         }
-      });
-    });
+      } finally {
+        if (!cancelled) setInitialAuthResolved(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   async function handleLogout() {
     await signOut();
+    clearCustomerNavUnlockFromStorage();
+    setCustomerNavUnlocked(false);
     setScreen('landing');
     setPlan(null);
     setBilling('monthly');
@@ -92,15 +106,52 @@ export default function App() {
   };
 
   const effectivePlan = plan ?? PLANS[1];
-  const hideNav = screen === 'app' && appTab === 'kiosk' && isFullscreen;
+  const isCustomerFacingTab = appTab === 'kiosk' || appTab === 'display';
+  const hideNav = screen === 'app' && isCustomerFacingTab && !customerNavUnlocked;
+
+  function returnToCustomerView() {
+    clearCustomerNavUnlockFromStorage();
+    setCustomerNavUnlocked(false);
+    // Let the nav unmount first so fullscreen uses the full viewport, then go fullscreen.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        document.documentElement.requestFullscreen().catch(() => {
+          /* user gesture / browser policy */
+        });
+      });
+    });
+  }
 
   return (
     <>
       <style>{FONT_STYLE}</style>
-      {screen === 'landing' && <LandingPage onNavigate={nav} onLogin={goLogin} onGetStarted={goRegister} />}
-      {screen === 'features' && <FeaturesPage onNavigate={nav} onLogin={goLogin} onGetStarted={goRegister} />}
-      {screen === 'about' && <AboutPage onNavigate={nav} onLogin={goLogin} onGetStarted={goRegister} />}
-      {screen === 'pricing' && (
+      {!initialAuthResolved && (
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: C.ink,
+            color: 'rgba(255,255,255,0.45)',
+            fontFamily: "'DM Sans', sans-serif",
+            fontSize: 14,
+            letterSpacing: '0.02em',
+          }}
+        >
+          <span style={{ animation: 'pulse 1.2s ease-in-out infinite' }}>Loading…</span>
+        </div>
+      )}
+      {initialAuthResolved && screen === 'landing' && (
+        <LandingPage onNavigate={nav} onLogin={goLogin} onGetStarted={goRegister} />
+      )}
+      {initialAuthResolved && screen === 'features' && (
+        <FeaturesPage onNavigate={nav} onLogin={goLogin} onGetStarted={goRegister} />
+      )}
+      {initialAuthResolved && screen === 'about' && (
+        <AboutPage onNavigate={nav} onLogin={goLogin} onGetStarted={goRegister} />
+      )}
+      {initialAuthResolved && screen === 'pricing' && (
         <PricingPage
           onNavigate={nav}
           onLogin={goLogin}
@@ -112,7 +163,7 @@ export default function App() {
           }}
         />
       )}
-      {screen === 'login' && (
+      {initialAuthResolved && screen === 'login' && (
         <LoginPage
           onNavigate={nav}
           onLogin={(creds) => {
@@ -133,7 +184,7 @@ export default function App() {
           onGetStarted={goRegister}
         />
       )}
-      {screen === 'register' && (
+      {initialAuthResolved && screen === 'register' && (
         <RegisterPage
           onNavigate={nav}
           onLogin={goLogin}
@@ -149,7 +200,7 @@ export default function App() {
           }}
         />
       )}
-      {screen === 'payment' && account && (
+      {initialAuthResolved && screen === 'payment' && account && (
         <PaymentPage
           plan={effectivePlan}
           billing={billing}
@@ -179,28 +230,33 @@ export default function App() {
           }}
         />
       )}
-      {screen === 'onboarding' && account && (
+      {initialAuthResolved && screen === 'onboarding' && account && (
         <OnboardingWizard
           account={account}
           plan={effectivePlan}
           onComplete={async (cfg) => {
             const { session } = await getSession();
+            let nextConfig: QmaticConfig = cfg;
             if (session?.user) {
               const { data: profile } = await getProfile(session.user.id);
               if (profile?.company_id) {
-                await updateCompany(profile.company_id, {
+                const companyId = profile.company_id;
+                await updateCompany(companyId, {
                   business_type_id: cfg.businessType.id,
                   tagline: cfg.tagline || null,
                   queue_services: cfg.services.map((s) => ({ id: s.id, name: s.name, icon: s.icon, color: s.color, prefix: s.prefix })),
                 });
+                const { data: company } = await getCompany(companyId);
+                const built = company ? getConfigFromCompany(company) : null;
+                nextConfig = built ?? { ...cfg, companyId };
               }
             }
-            setConfig(cfg);
+            setConfig(nextConfig);
             setScreen('app');
           }}
         />
       )}
-      {screen === 'app' && config && (
+      {initialAuthResolved && screen === 'app' && config && (
         <div>
           {!hideNav && (
             <AppNav
@@ -212,11 +268,17 @@ export default function App() {
               billing={billing}
               onReconfigure={() => setScreen('onboarding')}
               onLogout={handleLogout}
+              onReturnToCustomerView={
+                isCustomerFacingTab && customerNavUnlocked ? returnToCustomerView : undefined
+              }
             />
           )}
-          {appTab === 'kiosk' && <DynamicKiosk config={config} />}
+          {isCustomerFacingTab && !customerNavUnlocked && (
+            <CustomerNavUnlock accountEmail={account?.email} onUnlocked={() => setCustomerNavUnlocked(true)} />
+          )}
+          {appTab === 'kiosk' && <DynamicKiosk config={config} standAloneChrome={hideNav} />}
           {appTab === 'staff' && <DynamicStaff config={config} />}
-          {appTab === 'display' && <DynamicDisplay config={config} />}
+          {appTab === 'display' && <DynamicDisplay config={config} standAloneChrome={hideNav} />}
         </div>
       )}
     </>

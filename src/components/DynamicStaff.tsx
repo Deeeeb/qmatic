@@ -1,44 +1,28 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { C } from '../constants/tokens';
 import type { QmaticConfig } from './types';
-import type { DefaultService } from '../constants/businessTypes';
 import { Badge } from './Badge';
+import type { QueueTicket } from '../lib/queue';
+import {
+  getQueueHistoryCounts,
+  getQueueTickets,
+  queueCallNext,
+  queueMarkDone,
+  queueRecallServing,
+  queueSkipNext,
+  subscribeQueueTickets,
+} from '../lib/queue';
 
 interface DynamicStaffProps {
   config: QmaticConfig;
 }
 
-type QueuePersonStatus = 'serving' | 'waiting' | 'done' | 'skipped';
-
-interface QueuePerson {
-  id: string;
-  name: string;
-  service: string;
-  status: QueuePersonStatus;
-}
-
-const NAMES_A = ['Alex Rivera', 'Jordan Lee', 'Sam Park', 'Casey Kim', 'Morgan Chen'];
-const NAMES_B = ['Taylor Reyes', 'Quinn Santos', 'Avery Lim', 'Blake Wilson', 'Riley Nair'];
-
-function initialQueues(services: DefaultService[]): Record<string, QueuePerson[]> {
-  const q: Record<string, QueuePerson[]> = {};
-  services.forEach((svc, i) => {
-    const names = i % 2 === 0 ? NAMES_A : NAMES_B;
-    q[svc.id] = names.map((name, j) => ({
-      id: `${svc.prefix}${String(100 + j).padStart(3, '0')}`,
-      name,
-      service: svc.name,
-      status: j === 0 ? 'serving' : 'waiting',
-    }));
-  });
-  return q;
-}
-
 export function DynamicStaff({ config }: DynamicStaffProps) {
   const { bizName, services } = config;
   const [aIdx, setAIdx] = useState(0);
-  const [queues, setQueues] = useState<Record<string, QueuePerson[]>>(() => initialQueues(services));
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'warn' | 'info' } | null>(null);
+  const [liveTickets, setLiveTickets] = useState<QueueTicket[]>([]);
+  const [historyCounts, setHistoryCounts] = useState<{ doneCount: number; skippedCount: number } | null>(null);
 
   function showToast(msg: string, type: 'success' | 'warn' | 'info' = 'success') {
     setToast({ msg, type });
@@ -46,52 +30,95 @@ export function DynamicStaff({ config }: DynamicStaffProps) {
   }
 
   const asvc = services[aIdx];
-  const aq = asvc ? queues[asvc.id] ?? [] : [];
-  const serving = aq.find((q) => q.status === 'serving');
-  const waiting = aq.filter((q) => q.status === 'waiting');
+  const serviceIds = useMemo(() => services.map((s) => s.id), [services]);
 
-  function mutate(fn: (arr: QueuePerson[]) => QueuePerson[]) {
-    if (!asvc) return;
-    setQueues((p) => ({ ...p, [asvc.id]: fn(p[asvc.id] ?? []) }));
+  const serviceTickets = useMemo(() => {
+    if (!asvc) return [] as QueueTicket[];
+    return liveTickets.filter((t) => t.service_id === asvc.id);
+  }, [asvc, liveTickets]);
+
+  const serving = serviceTickets.find((t) => t.status === 'serving') ?? null;
+  const waiting = serviceTickets.filter((t) => t.status === 'waiting');
+
+  const waitingCountByService = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const s of services) counts[s.id] = 0;
+    for (const t of liveTickets) {
+      if (t.status === 'waiting') counts[t.service_id] = (counts[t.service_id] ?? 0) + 1;
+    }
+    return counts;
+  }, [liveTickets, services]);
+
+  useEffect(() => {
+    if (!config.companyId) return;
+    let unsub: null | (() => void) = null;
+
+    async function load() {
+      const tickets = await getQueueTickets({ companyId: config.companyId!, serviceIds });
+      setLiveTickets(tickets);
+    }
+
+    load()
+      .then(() => {
+        unsub = subscribeQueueTickets({ companyId: config.companyId!, onChange: load });
+      })
+      .catch(() => {
+        // Keep UI running even if DB isn't reachable.
+      });
+
+    return () => unsub?.();
+  }, [config.companyId, serviceIds]);
+
+  const activeServiceId = asvc?.id;
+  useEffect(() => {
+    if (!config.companyId || !activeServiceId) return;
+    getQueueHistoryCounts({ companyId: config.companyId, serviceId: activeServiceId })
+      .then(setHistoryCounts)
+      .catch(() => setHistoryCounts(null));
+  }, [config.companyId, activeServiceId]);
+
+  async function callNext() {
+    if (!config.companyId || !asvc) return;
+    try {
+      const row = await queueCallNext({ companyId: config.companyId, serviceId: asvc.id });
+      if (!row) return showToast('Queue is empty!', 'info');
+      showToast(`Calling ${row.ticket_code} – ${row.customer_name}`);
+    } catch {
+      showToast('Failed to call next', 'warn');
+    }
   }
 
-  function callNext() {
-    mutate((q) => {
-      const c = [...q];
-      const si = c.findIndex((x) => x.status === 'serving');
-      const wi = c.findIndex((x) => x.status === 'waiting');
-      if (si !== -1) c[si].status = 'done';
-      if (wi !== -1) {
-        c[wi].status = 'serving';
-        showToast(`Calling ${c[wi].id} – ${c[wi].name}`);
-      } else showToast('Queue is empty!', 'info');
-      return c;
-    });
+  async function markDone() {
+    if (!config.companyId || !asvc) return;
+    try {
+      const row = await queueMarkDone({ companyId: config.companyId, serviceId: asvc.id });
+      if (!row) return showToast('No patient currently serving', 'info');
+      showToast(`${row.ticket_code} marked done ✓`);
+    } catch {
+      showToast('Failed to mark done', 'warn');
+    }
   }
 
-  function markDone() {
-    if (!serving) return;
-    mutate((q) => q.map((x) => (x.id === serving.id ? { ...x, status: 'done' as const } : x)));
-    showToast(`${serving.id} marked done ✓`);
+  async function skip() {
+    if (!config.companyId || !asvc) return;
+    try {
+      const row = await queueSkipNext({ companyId: config.companyId, serviceId: asvc.id });
+      if (!row) return showToast('No patient currently serving', 'info');
+      showToast(`Skipped. Now: ${row.ticket_code}`, 'warn');
+    } catch {
+      showToast('Failed to skip', 'warn');
+    }
   }
 
-  function skip() {
-    if (!serving) return;
-    mutate((q) => {
-      const c = [...q];
-      const si = c.findIndex((x) => x.id === serving.id);
-      c[si].status = 'skipped';
-      const wi = c.findIndex((x) => x.status === 'waiting');
-      if (wi !== -1) {
-        c[wi].status = 'serving';
-        showToast(`Skipped. Now: ${c[wi].id}`, 'warn');
-      }
-      return c;
-    });
-  }
-
-  function recall() {
-    if (serving) showToast(`Recalling ${serving.id} – ${serving.name}`, 'info');
+  async function recall() {
+    if (!config.companyId || !asvc) return;
+    try {
+      const row = await queueRecallServing({ companyId: config.companyId, serviceId: asvc.id });
+      if (!row) return showToast('No patient currently serving', 'info');
+      showToast(`Recalling ${row.ticket_code} – ${row.customer_name}`, 'info');
+    } catch {
+      showToast('Failed to recall', 'warn');
+    }
   }
 
   return (
@@ -124,7 +151,7 @@ export function DynamicStaff({ config }: DynamicStaffProps) {
           </div>
           <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
             {services.map((svc, i) => {
-              const w = (queues[svc.id] ?? []).filter((x) => x.status === 'waiting').length;
+              const w = waitingCountByService[svc.id] ?? 0;
               return (
                 <button
                   key={svc.id}
@@ -162,11 +189,11 @@ export function DynamicStaff({ config }: DynamicStaffProps) {
                 {serving ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 13 }}>
                     <div style={{ background: 'rgba(255,255,255,0.15)', borderRadius: 10, padding: '9px 16px' }}>
-                      <div style={{ color: C.white, fontSize: 32, fontWeight: 900 }}>{serving.id}</div>
+                      <div style={{ color: C.white, fontSize: 32, fontWeight: 900 }}>{serving.ticket_code}</div>
                     </div>
                     <div>
-                      <div style={{ color: C.white, fontSize: 19, fontWeight: 700 }}>{serving.name}</div>
-                      <div style={{ color: 'rgba(255,255,255,0.65)', fontSize: 12, marginTop: 3 }}>{serving.service}</div>
+                      <div style={{ color: C.white, fontSize: 19, fontWeight: 700 }}>{serving.customer_name}</div>
+                      <div style={{ color: 'rgba(255,255,255,0.65)', fontSize: 12, marginTop: 3 }}>{serving.service_name}</div>
                     </div>
                   </div>
                 ) : (
@@ -176,8 +203,8 @@ export function DynamicStaff({ config }: DynamicStaffProps) {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', padding: '13px 22px' }}>
                 {[
                   ['Waiting', waiting.length, C.blue],
-                  ['Served', (queues[asvc?.id ?? ''] ?? []).filter((q) => q.status === 'done').length, C.green],
-                  ['Skipped', (queues[asvc?.id ?? ''] ?? []).filter((q) => q.status === 'skipped').length, C.amber],
+                  ['Served', historyCounts?.doneCount ?? 0, C.green],
+                  ['Skipped', historyCounts?.skippedCount ?? 0, C.amber],
                 ].map(([l, v, col]) => (
                   <div key={l} style={{ textAlign: 'center' }}>
                     <div style={{ fontSize: 22, fontWeight: 800, color: col as string }}>{v}</div>
@@ -240,10 +267,10 @@ export function DynamicStaff({ config }: DynamicStaffProps) {
                     <div style={{ width: 27, height: 27, borderRadius: '50%', background: asvc?.color + '18', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: asvc?.color, flexShrink: 0 }}>{idx + 1}</div>
                     <div style={{ flex: 1 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontSize: 13, fontWeight: 700, color: C.g900 }}>{p.id}</span>
+                        <span style={{ fontSize: 13, fontWeight: 700, color: C.g900 }}>{p.ticket_code}</span>
                         {idx === 0 && <Badge color={C.amber}>NEXT</Badge>}
                       </div>
-                      <div style={{ fontSize: 12, color: C.g500 }}>{p.name}</div>
+                      <div style={{ fontSize: 12, color: C.g500 }}>{p.customer_name}</div>
                     </div>
                     <div style={{ fontSize: 11, color: C.g400 }}>~{(idx + 1) * 8}m</div>
                   </div>

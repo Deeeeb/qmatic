@@ -14,4 +14,9 @@ export interface QmaticConfig {
   bizName: string;
   tagline: string;
   services: QueueService[];
+  /**
+   * Supabase `companies.id` for the currently configured business.
+   * Optional for a few legacy flows, but kiosk/staff/display will require it.
+   */
+  companyId?: string;
 }

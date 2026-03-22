@@ -18,6 +18,7 @@ export function getConfigFromCompany(company: Company): QmaticConfig | null {
     active: true,
   }));
   return {
+    companyId: company.id,
     businessType,
     bizName: name,
     tagline: tagline ?? '',

@@ -1,41 +1,24 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { C } from '../constants/tokens';
 import { TIPS, ANNS } from '../constants/misc';
 import type { QmaticConfig } from './types';
-import type { DefaultService } from '../constants/businessTypes';
+import type { QueueTicket } from '../lib/queue';
+import { getQueueTickets, subscribeQueueTickets } from '../lib/queue';
 
 interface DynamicDisplayProps {
   config: QmaticConfig;
+  /** App top nav is hidden (customer mode) — use full viewport height. */
+  standAloneChrome?: boolean;
 }
 
-interface DisplayPerson {
-  id: string;
-  name: string;
-  status: 'serving' | 'waiting';
-}
-
-const NAMES_A = ['Alex Rivera', 'Jordan Lee', 'Sam Park', 'Casey Kim'];
-const NAMES_B = ['Taylor Reyes', 'Quinn Santos', 'Avery Lim', 'Blake Wilson'];
-
-function initialQueues(services: DefaultService[]): Record<string, DisplayPerson[]> {
-  const q: Record<string, DisplayPerson[]> = {};
-  services.forEach((svc, i) => {
-    const names = i % 2 === 0 ? NAMES_A : NAMES_B;
-    q[svc.id] = names.map((name, j) => ({
-      id: `${svc.prefix}${String(100 + j).padStart(3, '0')}`,
-      name,
-      status: j === 0 ? 'serving' : 'waiting',
-    }));
-  });
-  return q;
-}
-
-export function DynamicDisplay({ config }: DynamicDisplayProps) {
+export function DynamicDisplay({ config, standAloneChrome = false }: DynamicDisplayProps) {
   const { businessType: bt, bizName, services } = config;
   const [time, setTime] = useState(new Date());
   const [annIdx, setAnnIdx] = useState(0);
   const [tipIdx, setTipIdx] = useState(0);
-  const [queues] = useState<Record<string, DisplayPerson[]>>(() => initialQueues(services));
+  const [liveTickets, setLiveTickets] = useState<QueueTicket[]>([]);
+
+  const serviceIds = useMemo(() => services.map((s) => s.id), [services]);
 
   useEffect(() => {
     const t1 = setInterval(() => setTime(new Date()), 1000);
@@ -48,8 +31,36 @@ export function DynamicDisplay({ config }: DynamicDisplayProps) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!config.companyId) return;
+    let unsub: null | (() => void) = null;
+
+    async function load() {
+      const tickets = await getQueueTickets({ companyId: config.companyId!, serviceIds });
+      setLiveTickets(tickets);
+    }
+
+    load()
+      .then(() => {
+        unsub = subscribeQueueTickets({ companyId: config.companyId!, onChange: load });
+      })
+      .catch(() => {
+        // Keep TV running even if DB isn't reachable.
+      });
+
+    return () => unsub?.();
+  }, [config.companyId, serviceIds]);
+
   return (
-    <div style={{ minHeight: 'calc(100vh - 56px)', background: '#080C18', fontFamily: "'DM Sans',sans-serif", display: 'flex', flexDirection: 'column' }}>
+    <div
+      style={{
+        minHeight: standAloneChrome ? '100vh' : 'calc(100vh - 56px)',
+        background: '#080C18',
+        fontFamily: "'DM Sans',sans-serif",
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
       <div style={{ padding: '13px 26px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <div style={{ width: 33, height: 33, borderRadius: 8, background: bt.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16 }}>{bt.icon}</div>
@@ -72,14 +83,14 @@ export function DynamicDisplay({ config }: DynamicDisplayProps) {
             }}
           >
             {services.map((svc) => {
-              const srv = (queues[svc.id] ?? []).find((q) => q.status === 'serving');
+              const srv = liveTickets.find((t) => t.service_id === svc.id && t.status === 'serving');
               return (
                 <div key={svc.id} style={{ background: 'rgba(255,255,255,0.04)', border: `2px solid ${svc.color}38`, borderRadius: 13, padding: '17px 20px' }}>
                   <div style={{ color: 'rgba(255,255,255,0.35)', fontSize: 9, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 9 }}>{svc.icon} {svc.name}</div>
                   {srv ? (
                     <>
-                      <div style={{ color: svc.color, fontSize: 50, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1 }}>{srv.id}</div>
-                      <div style={{ color: C.white, fontSize: 17, fontWeight: 600, marginTop: 5 }}>{srv.name}</div>
+                      <div style={{ color: svc.color, fontSize: 50, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1 }}>{srv.ticket_code}</div>
+                      <div style={{ color: C.white, fontSize: 17, fontWeight: 600, marginTop: 5 }}>{srv.customer_name}</div>
                     </>
                   ) : (
                     <div style={{ color: 'rgba(255,255,255,0.18)', fontSize: 15 }}>—</div>
@@ -91,7 +102,7 @@ export function DynamicDisplay({ config }: DynamicDisplayProps) {
           <div style={{ color: 'rgba(255,255,255,0.3)', fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 11 }}>⏳ Next In Queue</div>
           <div style={{ display: 'grid', gridTemplateColumns: services.length === 1 ? '1fr' : '1fr 1fr', gap: 11 }}>
             {services.map((svc) => {
-              const waiting = (queues[svc.id] ?? []).filter((q) => q.status === 'waiting');
+              const waiting = liveTickets.filter((t) => t.service_id === svc.id && t.status === 'waiting');
               return (
                 <div key={svc.id}>
                   <div style={{ color: 'rgba(255,255,255,0.22)', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 600, marginBottom: 5 }}>{svc.name}</div>
@@ -109,8 +120,8 @@ export function DynamicDisplay({ config }: DynamicDisplayProps) {
                           border: `1px solid ${i === 0 ? svc.color + '45' : 'rgba(255,255,255,0.05)'}`,
                         }}
                       >
-                        <span style={{ color: i === 0 ? svc.color : 'rgba(255,255,255,0.25)', fontSize: 18, fontWeight: 800, minWidth: 46 }}>{p.id}</span>
-                        <span style={{ color: i === 0 ? C.white : 'rgba(255,255,255,0.4)', fontSize: 13, fontWeight: i === 0 ? 600 : 400 }}>{p.name}</span>
+                        <span style={{ color: i === 0 ? svc.color : 'rgba(255,255,255,0.25)', fontSize: 18, fontWeight: 800, minWidth: 46 }}>{p.ticket_code}</span>
+                        <span style={{ color: i === 0 ? C.white : 'rgba(255,255,255,0.4)', fontSize: 13, fontWeight: i === 0 ? 600 : 400 }}>{p.customer_name}</span>
                         {i === 0 && (
                           <span style={{ marginLeft: 'auto', fontSize: 8, background: '#D9770622', color: '#D97706', fontWeight: 700, padding: '2px 6px', borderRadius: 5 }}>NEXT</span>
                         )}
@@ -136,7 +147,7 @@ export function DynamicDisplay({ config }: DynamicDisplayProps) {
           <div style={{ padding: '15px 20px' }}>
             <div style={{ color: 'rgba(255,255,255,0.3)', fontSize: 9, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 9 }}>Queue Status</div>
             {services.map((svc) => {
-              const w = (queues[svc.id] ?? []).filter((q) => q.status === 'waiting').length;
+              const w = liveTickets.filter((t) => t.service_id === svc.id && t.status === 'waiting').length;
               return (
                 <div key={svc.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 7 }}>
                   <span style={{ color: 'rgba(255,255,255,0.42)', fontSize: 11 }}>{svc.icon} {svc.name}</span>

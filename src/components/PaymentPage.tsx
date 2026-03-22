@@ -32,7 +32,7 @@ function formatExpiry(v: string): string {
   return v.length > 2 ? v.slice(0, 2) + '/' + v.slice(2) : v;
 }
 
-export function PaymentPage({ plan, billing, account: _account, onSuccess }: PaymentPageProps) {
+export function PaymentPage({ plan, billing, onSuccess }: PaymentPageProps) {
   const [card, setCard] = useState<CardForm>({ number: '', name: '', expiry: '', cvv: '' });
   const [errors, setErrors] = useState<Partial<Record<keyof CardForm, string>>>({});
   const [processing, setProcessing] = useState(false);

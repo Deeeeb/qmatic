@@ -19,6 +19,8 @@ interface AppNavProps {
   billing: 'monthly' | 'yearly';
   onReconfigure: () => void;
   onLogout: () => void;
+  /** Kiosk / TV only: hide the nav again and enter fullscreen for customers */
+  onReturnToCustomerView?: () => void;
 }
 
 const TABS: { id: AppTab; label: string; icon: string }[] = [
@@ -27,7 +29,17 @@ const TABS: { id: AppTab; label: string; icon: string }[] = [
   { id: 'display', label: 'Waiting Room TV', icon: '📺' },
 ];
 
-export function AppNav({ tab, setTab, config, plan, account, billing, onReconfigure, onLogout }: AppNavProps) {
+export function AppNav({
+  tab,
+  setTab,
+  config,
+  plan,
+  account,
+  billing,
+  onReconfigure,
+  onLogout,
+  onReturnToCustomerView,
+}: AppNavProps) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState('profile');
@@ -55,29 +67,60 @@ export function AppNav({ tab, setTab, config, plan, account, billing, onReconfig
             <span style={{ color: C.g400, fontSize: 11, background: '#1E2A40', borderRadius: 4, padding: '2px 7px' }}>{bt.label}</span>
             <span style={{ color: C.teal, fontSize: 10, background: '#0ABFBC18', borderRadius: 4, padding: '2px 8px', fontWeight: 600 }}>{plan.name} Plan</span>
           </div>
-          <div style={{ display: 'flex', gap: 3 }}>
-            {TABS.map((t) => (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 3 }}>
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '6px 13px',
+                    borderRadius: 7,
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    background: tab === t.id ? bt.color : 'transparent',
+                    color: tab === t.id ? C.white : C.g400,
+                    transition: 'all 0.15s',
+                  }}
+                >
+                  {t.icon} {t.label}
+                </button>
+              ))}
+            </div>
+            {onReturnToCustomerView && (tab === 'kiosk' || tab === 'display') && (
               <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
+                type="button"
+                onClick={onReturnToCustomerView}
+                title="Hide navigation and enter fullscreen for customers"
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  padding: '6px 13px',
+                  padding: '6px 12px',
                   borderRadius: 7,
-                  border: 'none',
+                  border: '1px solid rgba(10,191,188,0.35)',
+                  background: '#0ABFBC18',
+                  color: C.teal,
                   cursor: 'pointer',
-                  fontSize: 12,
-                  fontWeight: 500,
-                  background: tab === t.id ? bt.color : 'transparent',
-                  color: tab === t.id ? C.white : C.g400,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
                   transition: 'all 0.15s',
                 }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#0ABFBC28';
+                  e.currentTarget.style.borderColor = 'rgba(10,191,188,0.55)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = '#0ABFBC18';
+                  e.currentTarget.style.borderColor = 'rgba(10,191,188,0.35)';
+                }}
               >
-                {t.icon} {t.label}
+                Customer fullscreen
               </button>
-            ))}
+            )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <button

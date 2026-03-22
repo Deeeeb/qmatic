@@ -17,7 +17,7 @@ interface OnboardingWizardProps {
 
 type ServiceEdit = DefaultService & { active: boolean };
 
-export function OnboardingWizard({ account, plan: _plan, onComplete }: OnboardingWizardProps) {
+export function OnboardingWizard({ account, onComplete }: OnboardingWizardProps) {
   const [step, setStep] = useState(0);
   const [btype, setBtype] = useState<BusinessType | null>(null);
   const [bizName, setBizName] = useState('');
