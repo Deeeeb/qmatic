@@ -28,7 +28,7 @@ interface RegisterPageProps {
 
 type Creds = Pick<RegisterResult, 'email' | 'password' | 'confirm'>;
 type Details = Pick<RegisterResult, 'name' | 'company' | 'phone' | 'country' | 'role'>;
-type ServiceEdit = DefaultService & { active: boolean };
+type ServiceEdit = DefaultService & { active: boolean; providers: string[] };
 
 export function RegisterPage({ onNavigate, onLogin, onComplete }: RegisterPageProps) {
   const [step, setStep] = useState<0 | 1 | 2>(0);
@@ -80,7 +80,11 @@ export function RegisterPage({ onNavigate, onLogin, onComplete }: RegisterPagePr
 
   function selectBusinessType(bt: BusinessType) {
     setBtype(bt);
-    setServices(bt.defaultServices.length > 0 ? bt.defaultServices.map((s) => ({ ...s })) : []);
+    setServices(
+      bt.defaultServices.length > 0
+        ? bt.defaultServices.map((s) => ({ ...s, providers: [`${s.name} Room 1`] }))
+        : []
+    );
     setSetupStep(1);
   }
 
@@ -99,7 +103,7 @@ export function RegisterPage({ onNavigate, onLogin, onComplete }: RegisterPagePr
   }
   function addSvc() {
     if (!newSvc.name.trim()) return;
-    setServices((p) => [...p, { ...newSvc, id: genId(), active: true }]);
+    setServices((p) => [...p, { ...newSvc, id: genId(), active: true, providers: [`${newSvc.name.trim()} Room 1`] }]);
     setNewSvc({ name: '', icon: '⚙️', color: '#1D6FEB', prefix: 'Q' });
     setShowAddSvc(false);
   }
@@ -130,12 +134,13 @@ export function RegisterPage({ onNavigate, onLogin, onComplete }: RegisterPagePr
       setLoading(false);
       return;
     }
-    const queueServices: StoredQueueService[] = (step === 2 ? services.filter((s) => s.active) : []).map(({ id, name, icon, color, prefix }) => ({
+    const queueServices: StoredQueueService[] = (step === 2 ? services.filter((s) => s.active) : []).map(({ id, name, icon, color, prefix, providers }) => ({
       id,
       name,
       icon,
       color,
       prefix,
+      providers,
     }));
     const { data: company, error: companyError } = await createCompany(details.company, user.id, step === 2 && btype ? {
       business_type_id: btype.id,

@@ -16,6 +16,7 @@ export function getConfigFromCompany(company: Company): QmaticConfig | null {
   const services: QueueService[] = servicesList.map((s) => ({
     ...s,
     active: true,
+    providers: Array.isArray(s.providers) && s.providers.length ? s.providers : ['Room 1'],
   }));
   return {
     companyId: company.id,

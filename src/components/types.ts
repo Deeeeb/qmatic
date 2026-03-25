@@ -7,6 +7,7 @@ export interface QueueService {
   color: string;
   prefix: string;
   active: boolean;
+  providers?: string[];
 }
 
 export interface QmaticConfig {

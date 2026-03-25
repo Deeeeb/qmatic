@@ -15,7 +15,7 @@ interface OnboardingWizardProps {
   onComplete: (config: QmaticConfig) => void;
 }
 
-type ServiceEdit = DefaultService & { active: boolean };
+type ServiceEdit = DefaultService & { active: boolean; providers: string[] };
 
 export function OnboardingWizard({ account, onComplete }: OnboardingWizardProps) {
   const [step, setStep] = useState(0);
@@ -27,11 +27,16 @@ export function OnboardingWizard({ account, onComplete }: OnboardingWizardProps)
   const [showAdd, setShowAdd] = useState(false);
   const [newSvc, setNewSvc] = useState({ name: '', icon: '⚙️', color: '#1D6FEB', prefix: 'Q' });
   const [editId, setEditId] = useState<string | null>(null);
+  const [expandedSvcId, setExpandedSvcId] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ bizName?: string; services?: string }>({});
 
   function selectType(bt: BusinessType) {
     setBtype(bt);
-    setServices(bt.defaultServices.length > 0 ? bt.defaultServices.map((s) => ({ ...s })) : []);
+    setServices(
+      bt.defaultServices.length > 0
+        ? bt.defaultServices.map((s) => ({ ...s, providers: [`${s.name} Room 1`] }))
+        : []
+    );
     setStep(1);
   }
   function toggleSvc(id: string) {
@@ -45,9 +50,35 @@ export function OnboardingWizard({ account, onComplete }: OnboardingWizardProps)
   }
   function addSvc() {
     if (!newSvc.name.trim()) return;
-    setServices((p) => [...p, { ...newSvc, id: genId(), active: true }]);
+    setServices((p) => [...p, { ...newSvc, id: genId(), active: true, providers: [`${newSvc.name.trim()} Room 1`] }]);
     setNewSvc({ name: '', icon: '⚙️', color: '#1D6FEB', prefix: 'Q' });
     setShowAdd(false);
+  }
+  function updateProviderName(serviceId: string, providerIdx: number, value: string) {
+    setServices((p) =>
+      p.map((s) => {
+        if (s.id !== serviceId) return s;
+        const next = [...(s.providers ?? ['Room 1'])];
+        next[providerIdx] = value;
+        return { ...s, providers: next };
+      })
+    );
+  }
+  function addProvider(serviceId: string) {
+    setServices((p) =>
+      p.map((s) =>
+        s.id === serviceId ? { ...s, providers: [...(s.providers ?? []), `Room ${(s.providers?.length ?? 0) + 1}`] } : s
+      )
+    );
+  }
+  function removeProvider(serviceId: string, providerIdx: number) {
+    setServices((p) =>
+      p.map((s) => {
+        if (s.id !== serviceId) return s;
+        const next = (s.providers ?? []).filter((_, i) => i !== providerIdx);
+        return { ...s, providers: next.length ? next : ['Room 1'] };
+      })
+    );
   }
 
   function validateSetup() {
@@ -281,6 +312,12 @@ export function OnboardingWizard({ account, onComplete }: OnboardingWizardProps)
                       <div style={{ fontSize: 10, color: C.g400 }}>
                         Prefix: <strong style={{ color: svc.color }}>{svc.prefix}</strong>
                       </div>
+                      <button
+                        onClick={() => setExpandedSvcId((p) => (p === svc.id ? null : svc.id))}
+                        style={{ marginTop: 6, border: `1px solid ${C.g200}`, background: C.white, borderRadius: 6, padding: '3px 7px', fontSize: 11, cursor: 'pointer', color: C.g600 }}
+                      >
+                        {(svc.providers ?? []).length} rooms ▼
+                      </button>
                     </div>
                     <button onClick={() => setEditId(editId === svc.id ? null : svc.id)} style={{ width: 24, height: 24, borderRadius: 6, border: `1px solid ${C.g200}`, background: C.white, cursor: 'pointer', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✏️</button>
                     <button onClick={() => removeSvc(svc.id)} style={{ width: 24, height: 24, borderRadius: 6, border: '1px solid #FECACA', background: '#FEF2F2', cursor: 'pointer', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🗑</button>
@@ -293,6 +330,28 @@ export function OnboardingWizard({ account, onComplete }: OnboardingWizardProps)
                   </div>
                 ))}
               </div>
+              {expandedSvcId && (
+                <div style={{ marginTop: 6, background: C.g50, borderRadius: 10, padding: 10, border: `1px solid ${C.g200}` }}>
+                  {services
+                    .filter((s) => s.id === expandedSvcId)
+                    .map((svc) => (
+                      <div key={svc.id} style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                        {(svc.providers ?? []).map((provider, providerIdx) => (
+                          <div key={providerIdx} style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                            <input
+                              value={provider}
+                              onChange={(e) => updateProviderName(svc.id, providerIdx, e.target.value)}
+                              placeholder={`Room ${providerIdx + 1} / Doctor`}
+                              style={{ flex: 1, fontSize: 12, border: `1px solid ${C.g200}`, borderRadius: 7, padding: '6px 8px', outline: 'none', color: C.ink }}
+                            />
+                            <button onClick={() => removeProvider(svc.id, providerIdx)} style={{ border: '1px solid #FECACA', background: '#FEF2F2', borderRadius: 6, padding: '6px 9px', cursor: 'pointer' }}>🗑</button>
+                          </div>
+                        ))}
+                        <button onClick={() => addProvider(svc.id)} style={{ border: `1px dashed ${svc.color}`, background: svc.color + '10', color: svc.color, borderRadius: 7, padding: '7px 9px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>+ Add Room</button>
+                      </div>
+                    ))}
+                </div>
+              )}
               <div style={{ fontSize: 11, color: C.g400, textAlign: 'center' }}>{active.length} of {services.length} services active</div>
             </div>
           </div>

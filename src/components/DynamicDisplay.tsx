@@ -3,7 +3,7 @@ import { C } from '../constants/tokens';
 import { TIPS, ANNS } from '../constants/misc';
 import type { QmaticConfig } from './types';
 import type { QueueTicket } from '../lib/queue';
-import { getQueueTickets, subscribeQueueTickets } from '../lib/queue';
+import { getQueueTickets, sortWaitingTickets, subscribeQueueTickets } from '../lib/queue';
 
 interface DynamicDisplayProps {
   config: QmaticConfig;
@@ -19,6 +19,10 @@ export function DynamicDisplay({ config, standAloneChrome = false }: DynamicDisp
   const [liveTickets, setLiveTickets] = useState<QueueTicket[]>([]);
 
   const serviceIds = useMemo(() => services.map((s) => s.id), [services]);
+  const totalRooms = useMemo(
+    () => services.reduce((sum, svc) => sum + Math.max(svc.providers?.length ?? 0, 1), 0),
+    [services]
+  );
 
   useEffect(() => {
     const t1 = setInterval(() => setTime(new Date()), 1000);
@@ -48,7 +52,14 @@ export function DynamicDisplay({ config, standAloneChrome = false }: DynamicDisp
         // Keep TV running even if DB isn't reachable.
       });
 
-    return () => unsub?.();
+    const poll = setInterval(() => {
+      load().catch(() => {});
+    }, 30_000);
+
+    return () => {
+      unsub?.();
+      clearInterval(poll);
+    };
   }, [config.companyId, serviceIds]);
 
   return (
@@ -77,24 +88,53 @@ export function DynamicDisplay({ config, standAloneChrome = false }: DynamicDisp
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: services.length === 1 ? '1fr' : services.length <= 3 ? `repeat(${Math.min(services.length, 2)},1fr)` : '1fr 1fr',
+              gridTemplateColumns:
+                totalRooms <= 2
+                  ? '1fr'
+                  : totalRooms <= 6
+                    ? '1fr 1fr'
+                    : '1fr 1fr 1fr',
               gap: 13,
               marginBottom: 18,
             }}
           >
             {services.map((svc) => {
-              const srv = liveTickets.find((t) => t.service_id === svc.id && t.status === 'serving');
+              const rooms = svc.providers?.length ? svc.providers : ['Room 1'];
+              const servingByRoom = rooms.map((room) => ({
+                room,
+                ticket: liveTickets.find(
+                  (t) => t.service_id === svc.id && t.status === 'serving' && (t.room_id ?? 'Room 1') === room
+                ),
+              }));
               return (
                 <div key={svc.id} style={{ background: 'rgba(255,255,255,0.04)', border: `2px solid ${svc.color}38`, borderRadius: 13, padding: '17px 20px' }}>
                   <div style={{ color: 'rgba(255,255,255,0.35)', fontSize: 9, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 9 }}>{svc.icon} {svc.name}</div>
-                  {srv ? (
-                    <>
-                      <div style={{ color: svc.color, fontSize: 50, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1 }}>{srv.ticket_code}</div>
-                      <div style={{ color: C.white, fontSize: 17, fontWeight: 600, marginTop: 5 }}>{srv.customer_name}</div>
-                    </>
-                  ) : (
-                    <div style={{ color: 'rgba(255,255,255,0.18)', fontSize: 15 }}>—</div>
-                  )}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns:
+                        rooms.length <= 1
+                          ? '1fr'
+                          : rooms.length <= 4
+                            ? '1fr 1fr'
+                            : '1fr 1fr 1fr',
+                      gap: 8,
+                    }}
+                  >
+                    {servingByRoom.map(({ room, ticket }) => (
+                      <div key={room} style={{ border: `1px solid ${svc.color}40`, borderRadius: 9, padding: '8px 10px', background: 'rgba(255,255,255,0.03)' }}>
+                        <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 9, fontWeight: 700, marginBottom: 5 }}>{room}</div>
+                        {ticket ? (
+                          <>
+                            <div style={{ color: svc.color, fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1 }}>{ticket.ticket_code}</div>
+                            <div style={{ color: C.white, fontSize: 12, fontWeight: 600, marginTop: 4 }}>{ticket.customer_name}</div>
+                          </>
+                        ) : (
+                          <div style={{ color: 'rgba(255,255,255,0.22)', fontSize: 12 }}>—</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               );
             })}
@@ -102,7 +142,7 @@ export function DynamicDisplay({ config, standAloneChrome = false }: DynamicDisp
           <div style={{ color: 'rgba(255,255,255,0.3)', fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 11 }}>⏳ Next In Queue</div>
           <div style={{ display: 'grid', gridTemplateColumns: services.length === 1 ? '1fr' : '1fr 1fr', gap: 11 }}>
             {services.map((svc) => {
-              const waiting = liveTickets.filter((t) => t.service_id === svc.id && t.status === 'waiting');
+              const waiting = sortWaitingTickets(liveTickets.filter((t) => t.service_id === svc.id && t.status === 'waiting'));
               return (
                 <div key={svc.id}>
                   <div style={{ color: 'rgba(255,255,255,0.22)', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 600, marginBottom: 5 }}>{svc.name}</div>

@@ -3,7 +3,7 @@ import { C } from '../constants/tokens';
 import type { QmaticConfig } from './types';
 import type { DefaultService } from '../constants/businessTypes';
 import { Btn } from './Btn';
-import { queueAddTicket } from '../lib/queue';
+import { queueAddTicket, queueAppointmentCheckIn } from '../lib/queue';
 
 interface DynamicKioskProps {
   config: QmaticConfig;
@@ -19,6 +19,8 @@ export function DynamicKiosk({ config, standAloneChrome = false }: DynamicKioskP
   const [phone, setPhone] = useState('');
   const [ticket, setTicket] = useState<string | null>(null);
   const [qpos, setQpos] = useState<number | null>(null);
+  const [apptCode, setApptCode] = useState('');
+  const [apptTicket, setApptTicket] = useState<string | null>(null);
   const [cd, setCd] = useState(8);
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
   const [loading, setLoading] = useState(false);
@@ -72,6 +74,8 @@ export function DynamicKiosk({ config, standAloneChrome = false }: DynamicKioskP
     setPhone('');
     setTicket(null);
     setQpos(null);
+    setApptCode('');
+    setApptTicket(null);
     setCd(8);
     setLoading(false);
   }
@@ -211,6 +215,19 @@ export function DynamicKiosk({ config, standAloneChrome = false }: DynamicKioskP
                   </button>
                 ))}
               </div>
+              <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${C.g100}`, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <button
+                  onClick={() => {
+                    setApptCode('');
+                    setApptTicket(null);
+                    setStep(3);
+                  }}
+                  style={{ width: '100%', padding: 13, borderRadius: 11, border: `2px solid ${C.g200}`, background: C.white, color: C.g700, fontSize: 14, fontWeight: 800, cursor: 'pointer' }}
+                >
+                  I have an appointment
+                </button>
+                <div style={{ fontSize: 12, color: C.g400, textAlign: 'center' }}>Enter your ticket code to check in.</div>
+              </div>
             </div>
           )}
           {step === 1 && sel && (
@@ -291,6 +308,81 @@ export function DynamicKiosk({ config, standAloneChrome = false }: DynamicKioskP
               </div>
               <button onClick={reset} style={{ width: '100%', padding: 11, borderRadius: 10, border: 'none', background: C.g100, color: C.g600, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
                 Start Over ({cd}s)
+              </button>
+            </div>
+          )}
+
+          {step === 3 && (
+            <div>
+              <div style={{ fontSize: 17, fontWeight: 700, color: C.g900, marginBottom: 6 }}>Appointment check-in</div>
+              <div style={{ fontSize: 13, color: C.g500, marginBottom: 18 }}>Use your appointment ticket code</div>
+              <input
+                value={apptCode}
+                onChange={(e) => setApptCode(e.target.value)}
+                placeholder="e.g. Q12###"
+                autoFocus
+                style={{ width: '100%', padding: '12px 14px', fontSize: 14, border: `2px solid ${C.g200}`, borderRadius: 11, outline: 'none', color: C.ink, boxSizing: 'border-box', marginBottom: 16 }}
+              />
+              <div style={{ display: 'flex', gap: 11 }}>
+                <Btn variant="ghost" onClick={reset} sx={{ flex: 1, justifyContent: 'center' }}>
+                  ← Back
+                </Btn>
+                <button
+                  onClick={async () => {
+                    if (!config.companyId) {
+                      showToast('Queue not configured for this business.', 'error');
+                      return;
+                    }
+                    if (!apptCode.trim()) return;
+                    try {
+                      setLoading(true);
+                      const row = await queueAppointmentCheckIn({ companyId: config.companyId, ticketCode: apptCode.trim() });
+                      if (!row) {
+                        showToast('Appointment not found (or already processed)', 'error');
+                        return;
+                      }
+                      setApptTicket(row.ticket_code);
+                      setStep(4);
+                    } catch (e) {
+                      showToast((e as { message?: string })?.message ?? 'Check-in failed', 'error');
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                  disabled={loading || !apptCode.trim() || !config.companyId}
+                  style={{
+                    flex: 2,
+                    padding: 13,
+                    borderRadius: 11,
+                    border: 'none',
+                    background: loading || !apptCode.trim() || !config.companyId ? C.g200 : C.blue,
+                    color: loading || !apptCode.trim() || !config.companyId ? C.g400 : C.white,
+                    fontSize: 14,
+                    fontWeight: 800,
+                    cursor: loading || !apptCode.trim() || !config.companyId ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {loading ? 'Checking…' : 'Check in →'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {step === 4 && apptTicket && (
+            <div style={{ textAlign: 'center' }}>
+              <div style={{ fontSize: 46, marginBottom: 6 }}>✅</div>
+              <div style={{ fontSize: 19, fontWeight: 800, color: C.g900, marginBottom: 4 }}>You're checked in</div>
+              <div style={{ fontSize: 13, color: C.g500, marginBottom: 22 }}>Please wait to be called.</div>
+              <div style={{ background: `linear-gradient(135deg,${bt.color}dd,${bt.color})`, borderRadius: 18, padding: 22, margin: '0 auto 22px', maxWidth: 310, boxShadow: `0 8px 32px ${bt.color}44` }}>
+                <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 6 }}>
+                  Appointment check-in
+                </div>
+                <div style={{ color: C.white, fontSize: 32, fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.08, wordBreak: 'break-word' }}>
+                  Ticket <span style={{ color: 'rgba(255,255,255,0.95)' }}>{apptTicket}</span>
+                </div>
+              </div>
+              <button onClick={reset} style={{ width: '100%', padding: 11, borderRadius: 10, border: 'none', background: C.g100, color: C.g600, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+                Done
               </button>
             </div>
           )}

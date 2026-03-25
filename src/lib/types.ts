@@ -7,6 +7,7 @@ export interface StoredQueueService {
   icon: string;
   color: string;
   prefix: string;
+  providers?: string[];
 }
 
 export interface Company {

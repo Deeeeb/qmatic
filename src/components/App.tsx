@@ -244,7 +244,14 @@ export default function App() {
                 await updateCompany(companyId, {
                   business_type_id: cfg.businessType.id,
                   tagline: cfg.tagline || null,
-                  queue_services: cfg.services.map((s) => ({ id: s.id, name: s.name, icon: s.icon, color: s.color, prefix: s.prefix })),
+                  queue_services: cfg.services.map((s) => ({
+                    id: s.id,
+                    name: s.name,
+                    icon: s.icon,
+                    color: s.color,
+                    prefix: s.prefix,
+                    providers: Array.isArray(s.providers) && s.providers.length ? s.providers : ['Room 1'],
+                  })),
                 });
                 const { data: company } = await getCompany(companyId);
                 const built = company ? getConfigFromCompany(company) : null;
